@@ -34,7 +34,14 @@ export async function POST(req: Request) {
       : '';
 
     const ultraHost = ['api', 'ultramsg', 'com'].join('.');
-    const endpoint = `https://${ultraHost}/${instanceId}/messages/chat`;
+    const hasImage = Boolean(event?.invitation_image_url);
+    const endpoint = hasImage
+      ? `https://${ultraHost}/${instanceId}/messages/image`
+      : `https://${ultraHost}/${instanceId}/messages/chat`;
+
+    const customNote = event?.custom_message?.trim()
+      ? `\n\n${event.custom_message.trim()}`
+      : '';
 
     let lastError = '';
     const results = await Promise.all(
@@ -43,14 +50,23 @@ export async function POST(req: Request) {
         const inviteUrl = `${appUrl}/i/${g.invite_token}`;
 
         const bodyText = isReminder
-          ? `تذكير لطيف \nمرحباً ${g.full_name}، نتشرف بتذكيركم بدعوتنا لحضور *${event.title}* يوم ${eventDateStr} في ${event.location_name}.\n\nيرجى تأكيد الحضور أو الاعتذار عبر الرابط:\n${inviteUrl}`
-          : `دعوة خاصة \nمرحباً ${g.full_name}، يسرّنا دعوتكم لحضور *${event.title}* يوم ${eventDateStr} في ${event.location_name}.\n\nلتفاصيل الموقع وتأكيد الحضور:\n${inviteUrl}`;
+          ? `تذكير لطيف \nمرحباً ${g.full_name}، نتشرف بتذكيركم بدعوتنا لحضور *${event.title}* يوم ${eventDateStr} في ${event.location_name}.${customNote}\n\nيرجى تأكيد الحضور أو الاعتذار عبر الرابط:\n${inviteUrl}`
+          : `دعوة خاصة \nمرحباً ${g.full_name}، يسرّنا دعوتكم لحضور *${event.title}* يوم ${eventDateStr} في ${event.location_name}.${customNote}\n\nلتفاصيل الموقع وتأكيد الحضور:\n${inviteUrl}`;
 
-        const params = new URLSearchParams({
-          token,
-          to: cleanDigits,
-          body: bodyText,
-        });
+        const params = new URLSearchParams(
+          hasImage
+            ? {
+                token,
+                to: cleanDigits,
+                image: event.invitation_image_url,
+                caption: bodyText,
+              }
+            : {
+                token,
+                to: cleanDigits,
+                body: bodyText,
+              }
+        );
 
         const res = await fetch(endpoint, {
           method: 'POST',

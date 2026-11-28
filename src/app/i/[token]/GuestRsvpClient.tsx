@@ -88,17 +88,9 @@ export default function GuestRsvpClient({ initialGuest, event }: { initialGuest:
         </div>
 
         <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 overflow-hidden">
-          {event.invitation_image_url && (
-            <img
-              src={event.invitation_image_url}
-              alt={event.title}
-              className="w-full h-auto object-cover max-h-[420px]"
-            />
-          )}
 
           <div className="p-6 text-center space-y-4">
             <div className="inline-flex items-center gap-1.5 text-xs uppercase tracking-widest text-[#B48A5A] font-medium">
-              <Sparkles className="w-3.5 h-3.5" />
               <span>{t.cordiallyInvited}</span>
             </div>
 

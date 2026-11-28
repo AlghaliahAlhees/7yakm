@@ -450,6 +450,74 @@ export default function HostDashboardPage() {
     }
   }
 
+
+    const [showEditEventModal, setShowEditEventModal] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editMessage, setEditMessage] = useState('');
+  const [editImageFile, setEditImageFile] = useState<File | null>(null);
+  const [savingEvent, setSavingEvent] = useState(false);
+
+  function openEditEventModal() {
+    if (!selectedEvent) return;
+    setEditTitle(selectedEvent.title || '');
+    setEditLocation(selectedEvent.location_name || '');
+    setEditMessage(selectedEvent.custom_message || '');
+    setEditImageFile(null);
+    setShowEditEventModal(true);
+  }
+
+  async function handleUpdateEvent(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedEvent || !editTitle.trim()) return;
+    setSavingEvent(true);
+
+    let imageUrl = selectedEvent.invitation_image_url;
+
+    if (editImageFile) {
+      const ext = editImageFile.name.split('.').pop();
+      const filePath = `${user.id}/${Date.now()}.${ext}`;
+      const { error: uploadErr } = await supabase.storage
+        .from('invitations')
+        .upload(filePath, editImageFile, { upsert: true });
+
+      if (uploadErr) {
+        setSavingEvent(false);
+        alert(uploadErr.message);
+        return;
+      }
+
+      const { data: pubData } = supabase.storage
+        .from('invitations')
+        .getPublicUrl(filePath);
+      imageUrl = pubData.publicUrl;
+    }
+
+    const { data: updated, error } = await supabase
+      .from('events')
+      .update({
+        title: editTitle.trim(),
+        location_name: editLocation.trim(),
+        custom_message: editMessage.trim() || null,
+        invitation_image_url: imageUrl,
+      })
+      .eq('id', selectedEvent.id)
+      .select()
+      .single();
+
+    setSavingEvent(false);
+
+    if (error) {
+      alert(error.message);
+      return;
+    }
+
+    setSelectedEvent(updated);
+    setEvents((prev) => prev.map((ev) => (ev.id === updated.id ? updated : ev)));
+    setShowEditEventModal(false);
+    notify(isAr ? 'تم تحديث تفاصيل المناسبة بنجاح' : 'Event details updated');
+  }
+
   async function handleDeleteEvent() {
     const ev = Array.isArray(selectedEvent) ? selectedEvent : selectedEvent;
     if (!ev?.id) return;
@@ -606,6 +674,15 @@ export default function HostDashboardPage() {
                     </option>
                   ))}
                 </select>
+
+                
+                            <button
+  type="button"
+  onClick={openEditEventModal}
+  className="text-[11px] font-semibold text-[#2E5A44] hover:bg-[#2E5A44]/10 border border-[#2E5A44]/30 px-2.5 py-1 rounded-lg shrink-0"
+>
+  {isAr ? 'تعديل' : 'Edit'}
+</button>
                 <button
                   type="button"
                   disabled={busyAction === "delete-event"}
@@ -1040,6 +1117,8 @@ export default function HostDashboardPage() {
                             >
                               <ArrowDown className="w-3.5 h-3.5" />
                             </button>
+
+
                             <button
                               onClick={() =>
                                 handleDeleteCollection(group.id, group.name)
@@ -1215,6 +1294,112 @@ export default function HostDashboardPage() {
           </>
         )}
       </div>
+
+            {showEditEventModal && selectedEvent && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={handleUpdateEvent}
+            className="bg-white w-full max-w-md rounded-2xl p-6 space-y-4 shadow-xl"
+          >
+            <h2 className="text-lg font-bold">
+              {isAr ? 'تعديل تفاصيل المناسبة والرسالة' : 'Edit Event & Message'}
+            </h2>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-stone-600">
+                {isAr ? 'عنوان المناسبة' : 'Event Title'}
+              </label>
+              <input
+                type="text"
+                required
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="w-full rounded-xl border border-stone-200 bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-stone-600">
+                {isAr ? 'اسم الموقع' : 'Location Name'}
+              </label>
+              <input
+                type="text"
+                required
+                value={editLocation}
+                onChange={(e) => setEditLocation(e.target.value)}
+                className="w-full rounded-xl border border-stone-200 bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-stone-600">
+                {isAr ? 'نص رسالة الدعوة' : 'Invitation Message'}
+              </label>
+              <textarea
+                rows={3}
+                value={editMessage}
+                onChange={(e) => setEditMessage(e.target.value)}
+                placeholder={isAr ? 'اكتب نص الدعوة الذي سيصل للضيوف...' : 'Write the message sent to guests...'}
+                className="w-full rounded-xl border border-stone-200 bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-stone-600">
+                {isAr ? 'تغيير صورة بطاقة الدعوة (اختياري)' : 'Change Invitation Photo (Optional)'}
+              </label>
+
+                          {(editImageFile || selectedEvent.invitation_image_url) && (
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-stone-600">
+                  {editImageFile
+                    ? isAr
+                      ? 'معاينة الصورة الجديدة:'
+                      : 'New Photo Preview:'
+                    : isAr
+                    ? 'صورة الدعوة الحالية:'
+                    : 'Current Invitation Photo:'}
+                </p>
+                <img
+                  src={
+                    editImageFile
+                      ? URL.createObjectURL(editImageFile)
+                      : selectedEvent.invitation_image_url
+                  }
+                  alt={selectedEvent.title}
+                  className="w-full max-h-44 object-contain rounded-xl border border-stone-200 bg-[#FAF8F5] p-1"
+                />
+              </div>
+            )}
+
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => setEditImageFile(e.target.files?.[0] || null)}
+                className="w-full text-xs text-stone-600"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowEditEventModal(false)}
+                className="px-4 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-100 rounded-xl"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={savingEvent}
+                className="px-4 py-2 text-xs font-semibold bg-[#2E5A44] text-white rounded-xl hover:bg-[#244736] disabled:opacity-50"
+              >
+                {savingEvent ? (isAr ? 'جاري الحفظ...' : 'Saving...') : isAr ? 'حفظ التعديلات' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
 
       {showNewEventModal && (
         <NewEventModal
