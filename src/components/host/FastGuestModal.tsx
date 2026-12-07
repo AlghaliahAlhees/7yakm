@@ -68,7 +68,8 @@ export default function FastGuestModal({
 
   if (!open) return null;
 
-  const remainingQuota = Math.max(0, guestLimit - currentGuestCount - drafts.length);
+  const draftedHeads = drafts.reduce((sum, d) => sum + 1 + d.max_companions, 0);
+  const remainingQuota = Math.max(0, guestLimit - currentGuestCount - draftedHeads);
 
   function addDraftRow(name: string, rawPhone: string, maxComp = 0) {
     const cleanPhone = normalizeKuwaitPhone(rawPhone);
@@ -108,7 +109,7 @@ export default function FastGuestModal({
 
   async function handlePickFromPhoneContacts() {
     const nav = navigator as any;
-    if (nav.contacts && nav.contacts.select) {
+    if (nav.contacts && typeof nav.contacts.select === 'function') {
       try {
         const picked = await nav.contacts.select(['name', 'tel'], { multiple: true });
         let addedCount = 0;
@@ -124,12 +125,10 @@ export default function FastGuestModal({
         }
         return;
       } catch {
-        // User closed native picker
-        return;
+        // Fallback to .vcf picker if blocked or cancelled
       }
     }
 
-    // Fallback when native Contact Picker isn't available (e.g. iPhone Safari without flag)
     vcfInputRef.current?.click();
   }
 
@@ -140,15 +139,19 @@ export default function FastGuestModal({
     const reader = new FileReader();
     reader.onload = () => {
       const text = String(reader.result || '');
-      const cards = text.split(/END:VCARD/i);
+      const cards = text.split(/BEGIN:VCARD/i).slice(1);
       let addedCount = 0;
 
       for (const card of cards) {
-        const fnMatch = card.match(/^FN[^:]*:(.+)$/im);
-        const telMatches = [...card.matchAll(/^TEL[^:]*:(.+)$/gim)];
+        const fnMatch = card.match(/^FN(?:;[^:]*)?:(.+)$/im);
+        const nMatch = card.match(/^N(?:;[^:]*)?:([^;\r\n]*);([^;\r\n]*)/im);
+        const telMatches = [...card.matchAll(/^TEL(?:;[^:]*)?:(.+)$/gim)];
         const rawPhone = telMatches[0]?.[1]?.trim();
+
         if (rawPhone) {
-          const name = fnMatch?.[1]?.trim() || '';
+          const name =
+            fnMatch?.[1]?.trim() ||
+            [nMatch?.[2], nMatch?.[1]].filter(Boolean).join(' ').trim();
           if (addDraftRow(name, rawPhone, 0)) {
             addedCount++;
           }
@@ -168,7 +171,6 @@ export default function FastGuestModal({
     reader.readAsText(file);
     e.target.value = '';
   }
-
   function handleParsePaste() {
     const lines = pasteText
       .split(/\r?\n/)
@@ -205,27 +207,27 @@ export default function FastGuestModal({
 
   async function handleSaveAll() {
     if (drafts.length === 0) return;
-        if (guestLimit <= 0) {
+
+    if (guestLimit <= 0) {
       alert(
         isAr
-          ? 'حسابك غير مفعّل لإضافة ضيوف. يرجى التواصل مع الإدارة لتفعيل باقتك.'
-          : 'Your account is not activated to add guests. Please contact admin.'
+          ? 'هذه المناسبة غير مفعّلة لإضافة ضيوف. يرجى التواصل مع الإدارة لتفعيل الباقة.'
+          : 'This event is not activated to add guests. Please contact admin.'
       );
       return;
     }
 
-    if (currentGuestCount + drafts.length > guestLimit) {
+    if (currentGuestCount + draftedHeads > guestLimit) {
       alert(
         isAr
           ? `تجاوزت الحد الأقصى للباقة (${guestLimit} ضيف)`
-          : `Exceeds your package limit (${guestLimit} guests)`
+          : `Exceeds your event quota (${guestLimit} guests)`
       );
       return;
     }
 
     setSaving(true);
     const targetCol = selectedCollectionId || collections[0]?.id || null;
-
     const rows = drafts.map((d) => ({
       event_id: eventId,
       collection_id: targetCol,
@@ -253,12 +255,12 @@ export default function FastGuestModal({
         : `Saved ${rows.length} guests to your event`
     );
   }
+
   return (
     <div
       dir={isAr ? 'rtl' : 'ltr'}
       className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
-      {/* Hidden vCard (.vcf) file fallback for iPhone / Desktop */}
       <input
         ref={vcfInputRef}
         type="file"
@@ -268,7 +270,6 @@ export default function FastGuestModal({
       />
 
       <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-xl border border-stone-200 max-h-[90vh] flex flex-col overflow-hidden">
-        {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200">
           <div>
             <h2 className="text-base font-bold text-[#1C1917]">
@@ -289,9 +290,7 @@ export default function FastGuestModal({
           </button>
         </div>
 
-        {/* Body */}
         <div className="p-5 overflow-y-auto space-y-4">
-          {/* Collection Selector */}
           {collections.length > 0 && (
             <div className="space-y-1">
               <label className="text-xs font-semibold text-stone-600">
@@ -311,7 +310,6 @@ export default function FastGuestModal({
             </div>
           )}
 
-          {/* Mode Tabs */}
           <div className="grid grid-cols-2 gap-2 p-1 bg-stone-100 rounded-xl">
             <button
               type="button"
@@ -338,22 +336,27 @@ export default function FastGuestModal({
               <span>{isAr ? 'لصق قائمة دفعة واحدة' : 'Smart Bulk Paste'}</span>
             </button>
           </div>
-
           {tab === 'quick' ? (
             <div className="space-y-3">
-              {/* Contact Picker + .vcf Fallback Button */}
-              <button
-                type="button"
-                onClick={handlePickFromPhoneContacts}
-                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[#2E5A44]/30 bg-[#2E5A44]/5 hover:bg-[#2E5A44]/10 text-[#2E5A44] text-xs font-bold transition"
-              >
-                <ContactRound className="w-4 h-4" />
-                <span>
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={handlePickFromPhoneContacts}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[#2E5A44]/30 bg-[#2E5A44]/5 hover:bg-[#2E5A44]/10 text-[#2E5A44] text-xs font-bold transition"
+                >
+                  <ContactRound className="w-4 h-4" />
+                  <span>
+                    {isAr
+                      ? 'اختر من جهات الاتصال (أو ملف .vcf)'
+                      : 'Pick from Contacts (or .vcf card)'}
+                  </span>
+                </button>
+                <p className="text-[11px] text-stone-500 px-1">
                   {isAr
-                    ? 'اختر من جهات الاتصال (أو ملف .vcf)'
-                    : 'Pick from Contacts (or .vcf card)'}
-                </span>
-              </button>
+                    ? 'على آيفون: افتح تطبيق جهات الاتصال ← مشاركة جهة الاتصال أو القائمة (.vcf) ← حفظ في الملفات ثم اخترها هنا.'
+                    : 'On iPhone: open Contacts app → Share Contact or List (.vcf) → Save to Files, then select it here.'}
+                </p>
+              </div>
 
               <form onSubmit={handleQuickAdd} className="space-y-3 pt-1">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -423,7 +426,6 @@ export default function FastGuestModal({
             </div>
           )}
 
-          {/* Staged Draft Guests */}
           {drafts.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-stone-200">
               <div className="flex items-center justify-between text-xs font-bold text-stone-700">
@@ -467,7 +469,6 @@ export default function FastGuestModal({
           )}
         </div>
 
-        {/* Footer */}
         <div className="px-5 py-3.5 border-t border-stone-200 bg-[#FAF8F5] flex items-center justify-between gap-3">
           <button
             type="button"

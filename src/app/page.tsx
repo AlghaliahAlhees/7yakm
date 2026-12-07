@@ -990,11 +990,12 @@ const eventGuestLimit = Number(selectedEvent.guest_limit || 0);
               </div>
             )}
             {/* Action Bar (Hidden after event passes) */}
+
             {!isEventPassed && (
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-stone-200/80">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-stone-200/80">
                 <form
                   onSubmit={handleAddCollection}
-                  className="flex items-center gap-2 flex-1 min-w-[220px]"
+                  className="flex items-center gap-2 w-full sm:flex-1 min-w-0"
                 >
                   <input
                     type="text"
@@ -1005,28 +1006,30 @@ const eventGuestLimit = Number(selectedEvent.guest_limit || 0);
                     }
                     value={newCollectionName}
                     onChange={(e) => setNewCollectionName(e.target.value)}
-                    className="flex-1 rounded-xl border border-stone-200 bg-[#FAF8F5] px-3 py-2 text-xs"
+                    className="flex-1 min-w-0 rounded-xl border border-stone-200 bg-[#FAF8F5] px-3 py-2 text-xs"
                   />
                   <button
                     type="submit"
-                    className="bg-stone-800 text-white text-xs font-semibold px-3 py-2 rounded-xl"
+                    className="shrink-0 whitespace-nowrap bg-stone-800 text-white text-xs font-semibold px-3 py-2 rounded-xl"
                   >
                     {isAr ? "إضافة مجموعة" : "Add Group"}
                   </button>
                 </form>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button
+                    type="button"
                     onClick={() => setShowImportModal(true)}
-                    className="inline-flex items-center gap-1.5 bg-[#2E5A44] text-white text-xs font-semibold px-3.5 py-2 rounded-xl"
+                    className="flex-1 sm:flex-initial justify-center shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 bg-[#2E5A44] text-white text-xs font-semibold px-3.5 py-2.5 sm:py-2 rounded-xl"
                   >
                     <UserPlus className="w-4 h-4" />{" "}
                     {isAr ? "إضافة ضيوف" : "Import / Add Guests"}
                   </button>
                   {events.length > 1 && (
                     <button
+                      type="button"
                       onClick={() => setShowCopyModal(true)}
-                      className="inline-flex items-center gap-1.5 bg-[#FAF8F5] border border-stone-300 text-stone-800 text-xs font-semibold px-3.5 py-2 rounded-xl hover:border-[#2E5A44]"
+                      className="flex-1 sm:flex-initial justify-center shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 bg-[#FAF8F5] border border-stone-300 text-stone-800 text-xs font-semibold px-3.5 py-2.5 sm:py-2 rounded-xl hover:border-[#2E5A44]"
                     >
                       <Copy className="w-3.5 h-3.5 text-[#2E5A44]" />
                       {isAr ? "نسخ من مناسبة" : "Copy from Event"}
