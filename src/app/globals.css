@@ -4,3 +4,10 @@ body {
   background-color: #FAF8F5;
   color: #1C1917;
 }
+  @media screen and (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}

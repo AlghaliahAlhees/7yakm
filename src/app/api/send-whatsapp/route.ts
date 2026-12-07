@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server';
 
 export async function POST(req: Request) {
   try {
-    const { guests, event, isReminder } = await req.json();
+    const { guests, event, isReminder, lang } = await req.json();
+    const isEn = lang === 'en';
+
     let instanceId = (process.env.ULTRAMSG_INSTANCE_ID || '')
       .trim()
       .replace(/^https?:\/\/api\.ultramsg\.com\//i, '')
@@ -24,7 +26,7 @@ export async function POST(req: Request) {
     }
 
     const eventDateStr = event?.event_date
-      ? new Date(event.event_date).toLocaleDateString('ar-KW', {
+      ? new Date(event.event_date).toLocaleDateString(isEn ? 'en-US' : 'ar-KW', {
           weekday: 'long',
           month: 'long',
           day: 'numeric',
@@ -39,6 +41,8 @@ export async function POST(req: Request) {
       ? `https://${ultraHost}/${instanceId}/messages/image`
       : `https://${ultraHost}/${instanceId}/messages/chat`;
 
+    const hostName = event?.host_name?.trim() || '';
+    const locationName = event?.location_name?.trim() || '';
     const customNote = event?.custom_message?.trim()
       ? `\n\n${event.custom_message.trim()}`
       : '';
@@ -46,12 +50,23 @@ export async function POST(req: Request) {
     let lastError = '';
     const results = await Promise.all(
       guests.map(async (g: any) => {
-        const cleanDigits = g.phone_number.replace(/\D/g, '');
+        const cleanDigits = String(g.phone_number || '').replace(/\D/g, '');
         const inviteUrl = `${appUrl}/i/${g.invite_token}`;
 
-        const bodyText = isReminder
-          ? `تذكير لطيف \nمرحباً ${g.full_name}، نتشرف بتذكيركم بدعوتنا لحضور *${event.title}* يوم ${eventDateStr} في ${event.location_name}.${customNote}\n\nيرجى تأكيد الحضور أو الاعتذار عبر الرابط:\n${inviteUrl}`
-          : `دعوة خاصة \nمرحباً ${g.full_name}، يسرّنا دعوتكم لحضور *${event.title}* يوم ${eventDateStr} في ${event.location_name}.${customNote}\n\nلتفاصيل الموقع وتأكيد الحضور:\n${inviteUrl}`;
+        let bodyText = '';
+        if (isEn) {
+          const fromPart = hostName ? ` from *${hostName}*` : '';
+          const locPart = locationName ? ` at ${locationName}` : '';
+          bodyText = isReminder
+            ? `Friendly Reminder${fromPart}\nHello ${g.full_name}, we look forward to welcoming you to *${event.title}* on ${eventDateStr}${locPart}.${customNote}\n\nPlease confirm or decline via your link:\n${inviteUrl}`
+            : `Special Invitation${fromPart}\nHello ${g.full_name}, you are warmly invited to *${event.title}* on ${eventDateStr}${locPart}.${customNote}\n\nView location details & RSVP:\n${inviteUrl}`;
+        } else {
+          const fromPart = hostName ? ` من *${hostName}*` : '';
+          const locPart = locationName ? ` في ${locationName}` : '';
+          bodyText = isReminder
+            ? `تذكير لطيف${fromPart}\nمرحباً ${g.full_name}، نتشرف بتذكيركم بدعوتنا لحضور *${event.title}* يوم ${eventDateStr}${locPart}.${customNote}\n\nيرجى تأكيد الحضور أو الاعتذار عبر الرابط:\n${inviteUrl}`
+            : `دعوة خاصة${fromPart}\nمرحباً ${g.full_name}، يسرّنا دعوتكم لحضور *${event.title}* يوم ${eventDateStr}${locPart}.${customNote}\n\nلتفاصيل الموقع وتأكيد الحضور:\n${inviteUrl}`;
+        }
 
         const params = new URLSearchParams(
           hasImage
@@ -60,11 +75,13 @@ export async function POST(req: Request) {
                 to: cleanDigits,
                 image: event.invitation_image_url,
                 caption: bodyText,
+                priority: '1',
               }
             : {
                 token,
                 to: cleanDigits,
                 body: bodyText,
+                priority: '1',
               }
         );
 

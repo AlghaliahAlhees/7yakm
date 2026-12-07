@@ -25,15 +25,19 @@ export async function GET(req: Request) {
 
   const { data: events } = await supabaseAdmin
     .from('events')
-    .select('id, host_id, title, event_date, location_name')
+    .select('id, host_id, title, event_date, location_name, guest_limit')
     .order('event_date', { ascending: false });
 
-  const { data: guests } = await supabaseAdmin.from('guests').select('id, event_id, status');
+  const { data: guests } = await supabaseAdmin
+    .from('guests')
+    .select('id, event_id, status, max_companions, extra_guests');
 
   const enrichedUsers = usersData.users.map((u) => {
     const userEvents = (events || []).filter((e) => e.host_id === u.id);
     const eventIds = new Set(userEvents.map((e) => e.id));
-    const totalGuests = (guests || []).filter((g) => eventIds.has(g.event_id)).length;
+    const totalGuests = (guests || [])
+      .filter((g) => eventIds.has(g.event_id) && g.status !== 'replaced')
+      .reduce((sum, g) => sum + 1 + Number(g.max_companions || g.extra_guests || 0), 0);
     const isBanned = Boolean(u.banned_until && new Date(u.banned_until) > new Date());
 
     return {
@@ -43,17 +47,24 @@ export async function GET(req: Request) {
       events_count: userEvents.length,
       guests_count: totalGuests,
       banned: isBanned,
-      guest_limit: u.user_metadata?.guest_limit ?? null,
+      max_events: Number(u.user_metadata?.max_events ?? 0),
     };
   });
 
   const enrichedEvents = (events || []).map((ev) => {
     const host = usersData.users.find((u) => u.id === ev.host_id);
-    const evGuests = (guests || []).filter((g) => g.event_id === ev.id);
+    const evGuests = (guests || []).filter(
+      (g) => g.event_id === ev.id && g.status !== 'replaced'
+    );
+    const usedHeads = evGuests.reduce(
+      (sum, g) => sum + 1 + Number(g.max_companions || g.extra_guests || 0),
+      0
+    );
     return {
       ...ev,
       host_email: host?.email || 'Unknown',
-      guests_count: evGuests.length,
+      guests_count: usedHeads,
+      guest_limit: Number(ev.guest_limit || 0),
     };
   });
 
@@ -65,7 +76,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
   }
 
-  const { email, password, guest_limit } = await req.json();
+  const { email, password, max_events } = await req.json();
   if (!email || !password || password.length < 6) {
     return NextResponse.json({ error: 'Email and 6+ char password required' }, { status: 400 });
   }
@@ -75,22 +86,47 @@ export async function POST(req: Request) {
     email: email.trim(),
     password,
     email_confirm: true,
-    user_metadata: guest_limit ? { guest_limit: Number(guest_limit) } : {},
+    user_metadata: {
+      max_events: Math.max(0, Number(max_events || 1)),
+    },
   });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
   return NextResponse.json({ user: data.user });
 }
-
 export async function PATCH(req: Request) {
   if (!isAuthorized(req)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
   }
 
-  const { userId, action, newPassword, guestLimit } = await req.json();
+  const { userId, eventId, action, newPassword, maxEvents, eventGuestLimit } = await req.json();
+  const supabaseAdmin = getAdminClient();
+
+  if (action === 'set_event_limit') {
+    if (!eventId) return NextResponse.json({ error: 'Missing eventId' }, { status: 400 });
+    const cleanLimit = Math.max(0, Number(eventGuestLimit || 0));
+    const { error } = await supabaseAdmin
+      .from('events')
+      .update({ guest_limit: cleanLimit })
+      .eq('id', eventId);
+
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ guest_limit: cleanLimit });
+  }
+
   if (!userId) return NextResponse.json({ error: 'Missing userId' }, { status: 400 });
 
-  const supabaseAdmin = getAdminClient();
+  if (action === 'set_max_events') {
+    const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(userId);
+    const prevMeta = userRes?.user?.user_metadata || {};
+    const cleanMax = Math.max(0, Number(maxEvents || 0));
+
+    const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+      user_metadata: { ...prevMeta, max_events: cleanMax },
+    });
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ max_events: cleanMax });
+  }
 
   if (action === 'toggle_ban') {
     const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(userId);
@@ -113,15 +149,6 @@ export async function PATCH(req: Request) {
     });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ updated: true });
-  }
-
-  if (action === 'set_limit') {
-    const limitVal = guestLimit === '' || guestLimit === null ? null : Number(guestLimit);
-    const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
-      user_metadata: { guest_limit: limitVal },
-    });
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ guest_limit: limitVal });
   }
 
   return NextResponse.json({ error: 'Unknown action' }, { status: 400 });

@@ -9,28 +9,29 @@ import {
   RefreshCw,
   UserPlus,
   CheckCircle2,
-  Clock,
   LogOut,
   QrCode,
   ArrowUp,
   ArrowDown,
-  Loader2,
   KeyRound,
   GripVertical,
   Globe,
   Copy,
   Send,
   Bell,
+  FileText,
+  Lock,
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase";
+import { openEventAnalyticsReport } from "@/lib/eventPdfReport";
 import AuthForm from "../components/AuthForm";
 import {
-  NewEventModal,
-  ImportGuestsModal,
   ReplaceGuestModal,
   CopyFromEventModal,
 } from "../components/HostModals";
+import EventFormModal from "@/components/host/EventFormModals";
+import FastGuestModal from "@/components/host/FastGuestModal";
 
 export default function HostDashboardPage() {
   const supabase = createClient();
@@ -42,6 +43,7 @@ export default function HostDashboardPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [newCollectionName, setNewCollectionName] = useState("");
   const [showNewEventModal, setShowNewEventModal] = useState(false);
+  const [showEditEventModal, setShowEditEventModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [replacingGuest, setReplacingGuest] = useState<any>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -49,7 +51,7 @@ export default function HostDashboardPage() {
   const [editingPin, setEditingPin] = useState(false);
   const [pinDraft, setPinDraft] = useState("");
   const [draggedColIndex, setDraggedColIndex] = useState<number | null>(null);
-  const [lang, setLang] = useState<"en" | "ar">("en");
+  const [lang, setLang] = useState<"en" | "ar">("ar");
   const isAr = lang === "ar";
   const [events, setEvents] = useState<any[]>([]);
   const [showCopyModal, setShowCopyModal] = useState(false);
@@ -105,7 +107,6 @@ export default function HostDashboardPage() {
     setCollections(cols || []);
     setGuests(gst || []);
   }
-
   async function handleAddCollection(e: React.FormEvent) {
     e.preventDefault();
     if (!newCollectionName.trim()) return;
@@ -227,6 +228,31 @@ export default function HostDashboardPage() {
       ),
     );
   }
+
+  async function handleUpdateMaxCompanions(guestId: string, nextMax: number) {
+    const cleanMax = Math.max(0, Math.min(20, nextMax));
+    const { error } = await supabase
+      .from("guests")
+      .update({ max_companions: cleanMax })
+      .eq("id", guestId);
+
+    if (error) {
+      alert(error.message);
+      return;
+    }
+
+    setGuests((prev) =>
+      prev.map((g) =>
+        g.id === guestId ? { ...g, max_companions: cleanMax } : g,
+      ),
+    );
+    notify(
+      isAr
+        ? `تم تحديث الحد الأقصى للمرافقين (${cleanMax})`
+        : `Updated max companions (${cleanMax})`,
+    );
+  }
+
   async function handleDeleteGuest(guestId: string, guestName: string) {
     if (!confirm(`Remove ${guestName} from this event?`)) return;
     const { error } = await supabase.from("guests").delete().eq("id", guestId);
@@ -236,7 +262,6 @@ export default function HostDashboardPage() {
     }
     setGuests((prev) => prev.filter((g) => g.id !== guestId));
   }
-
   async function dispatchPlatformWhatsApp(
     targetGuests: any[],
     isReminder: boolean,
@@ -244,7 +269,7 @@ export default function HostDashboardPage() {
     const isAdmin =
       user?.email?.toLowerCase() ===
       process.env.NEXT_PUBLIC_ADMIN_EMAIL?.trim().toLowerCase();
-    const guestLimit = Number(user?.user_metadata?.guest_limit || 0);
+const guestLimit = Number(selectedEvent?.guest_limit || 0);
 
     if (!isAdmin && guestLimit <= 0) {
       alert(
@@ -270,7 +295,7 @@ export default function HostDashboardPage() {
       return false;
     }
 
-    const ev = Array.isArray(selectedEvent) ? selectedEvent : selectedEvent;
+    const ev = Array.isArray(selectedEvent) ? selectedEvent[0] : selectedEvent;
     if (!ev || targetGuests.length === 0) return false;
 
     setBusyAction("sending");
@@ -284,6 +309,7 @@ export default function HostDashboardPage() {
         lang,
       }),
     });
+
     const result = await res.json();
     setBusyAction(null);
 
@@ -355,6 +381,7 @@ export default function HostDashboardPage() {
       );
     }
   }
+
   async function handleEditGuest(guest: any) {
     const newName = prompt(
       isAr ? "تعديل اسم الضيف:" : "Edit guest name:",
@@ -427,7 +454,7 @@ export default function HostDashboardPage() {
 
   async function handleUpdatePin(e: React.FormEvent) {
     e.preventDefault();
-    const ev = Array.isArray(selectedEvent) ? selectedEvent : selectedEvent;
+    const ev = Array.isArray(selectedEvent) ? selectedEvent[0] : selectedEvent;
     if (!ev?.id || !pinDraft.trim()) return;
 
     setBusyAction("pin");
@@ -450,76 +477,8 @@ export default function HostDashboardPage() {
     }
   }
 
-
-    const [showEditEventModal, setShowEditEventModal] = useState(false);
-  const [editTitle, setEditTitle] = useState('');
-  const [editLocation, setEditLocation] = useState('');
-  const [editMessage, setEditMessage] = useState('');
-  const [editImageFile, setEditImageFile] = useState<File | null>(null);
-  const [savingEvent, setSavingEvent] = useState(false);
-
-  function openEditEventModal() {
-    if (!selectedEvent) return;
-    setEditTitle(selectedEvent.title || '');
-    setEditLocation(selectedEvent.location_name || '');
-    setEditMessage(selectedEvent.custom_message || '');
-    setEditImageFile(null);
-    setShowEditEventModal(true);
-  }
-
-  async function handleUpdateEvent(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedEvent || !editTitle.trim()) return;
-    setSavingEvent(true);
-
-    let imageUrl = selectedEvent.invitation_image_url;
-
-    if (editImageFile) {
-      const ext = editImageFile.name.split('.').pop();
-      const filePath = `${user.id}/${Date.now()}.${ext}`;
-      const { error: uploadErr } = await supabase.storage
-        .from('invitations')
-        .upload(filePath, editImageFile, { upsert: true });
-
-      if (uploadErr) {
-        setSavingEvent(false);
-        alert(uploadErr.message);
-        return;
-      }
-
-      const { data: pubData } = supabase.storage
-        .from('invitations')
-        .getPublicUrl(filePath);
-      imageUrl = pubData.publicUrl;
-    }
-
-    const { data: updated, error } = await supabase
-      .from('events')
-      .update({
-        title: editTitle.trim(),
-        location_name: editLocation.trim(),
-        custom_message: editMessage.trim() || null,
-        invitation_image_url: imageUrl,
-      })
-      .eq('id', selectedEvent.id)
-      .select()
-      .single();
-
-    setSavingEvent(false);
-
-    if (error) {
-      alert(error.message);
-      return;
-    }
-
-    setSelectedEvent(updated);
-    setEvents((prev) => prev.map((ev) => (ev.id === updated.id ? updated : ev)));
-    setShowEditEventModal(false);
-    notify(isAr ? 'تم تحديث تفاصيل المناسبة بنجاح' : 'Event details updated');
-  }
-
   async function handleDeleteEvent() {
-    const ev = Array.isArray(selectedEvent) ? selectedEvent : selectedEvent;
+    const ev = Array.isArray(selectedEvent) ? selectedEvent[0] : selectedEvent;
     if (!ev?.id) return;
 
     const confirmMsg = isAr
@@ -560,6 +519,12 @@ export default function HostDashboardPage() {
       />
     );
   }
+  const isEventPassed = Boolean(
+    selectedEvent?.event_date &&
+      Date.now() >
+        new Date(selectedEvent.event_date).getTime() + 6 * 60 * 60 * 1000
+  );
+
   const activeGuests = guests.filter((g) => g.status !== "replaced");
   const acceptedHeadcount = activeGuests
     .filter((g) => g.status === "accepted")
@@ -571,7 +536,7 @@ export default function HostDashboardPage() {
   const pendingCount = activeGuests.filter(
     (g) => g.status === "pending",
   ).length;
-  const draftCount = activeGuests.filter((g) => g.status === "draft").length; // <--- ADD THIS LINE
+  const draftCount = activeGuests.filter((g) => g.status === "draft").length;
 
   const collectionMap = Object.fromEntries(
     collections.map((c) => [c.id, c.name]),
@@ -605,6 +570,7 @@ export default function HostDashboardPage() {
     (sec) =>
       sec.items.length > 0 || (searchQuery === "" && sec.id !== "unassigned"),
   );
+
   const statusLabels: Record<string, string> = {
     all: isAr ? "الكل" : "All",
     draft: isAr ? "غير مرسل" : "Draft",
@@ -627,7 +593,6 @@ export default function HostDashboardPage() {
       return true;
     }
 
-    // Keep only what fits within the quota, and remove the excess from Supabase
     const allowed = newlyAdded.slice(0, remaining);
     const excessIds = newlyAdded.slice(remaining).map((g) => g.id);
 
@@ -647,11 +612,56 @@ export default function HostDashboardPage() {
     return false;
   }
 
+  const existingPhoneSet = new Set(
+    activeGuests.map((g) => String(g.phone_number || "").replace(/\D/g, "")),
+  );
+  const effectiveGuestLimit =
+    Number(user?.user_metadata?.guest_limit || 0) || 10000;
+  const isAdminUser =
+    user?.email?.toLowerCase() ===
+    process.env.NEXT_PUBLIC_ADMIN_EMAIL?.trim().toLowerCase();
+
+  const approvedGuestLimit = Number(user?.user_metadata?.guest_limit || 0);
+  const approvedMaxEvents = Number(
+    user?.user_metadata?.max_events || (approvedGuestLimit > 0 ? 1 : 0)
+  );
+  const isAccountApproved = isAdminUser || approvedGuestLimit > 0;
+  const canCreateNewEvent =
+    isAdminUser || (isAccountApproved && events.length < approvedMaxEvents);
+
+  function handleRequestNewEvent() {
+    if (!isAccountApproved) {
+      alert(
+        isAr
+          ? 'حسابك بانتظار التفعيل. يرجى التواصل مع الإدارة لاختيار الباقة وتفعيل حسابك.'
+          : 'Your account is pending activation. Please contact us to activate a package.'
+      );
+      return;
+    }
+    if (!canCreateNewEvent) {
+      alert(
+        isAr
+          ? `لقد وصلت للحد الأقصى للمناسبات المسموح بها في باقتك (${approvedMaxEvents}). تواصل معنا لإضافة مناسبة جديدة.`
+          : `You reached your package event limit (${approvedMaxEvents}). Contact us to add another event.`
+      );
+      return;
+    }
+    setShowNewEventModal(true);
+  }
+
   return (
     <main
       dir={isAr ? "rtl" : "ltr"}
       className="min-h-screen bg-[#FAF8F5] text-[#1C1917] pb-20"
     >
+      {toastMsg && (
+        <div className="fixed bottom-5 inset-x-0 z-50 flex justify-center px-4 pointer-events-none">
+          <div className="bg-[#1C1917] text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg">
+            {toastMsg}
+          </div>
+        </div>
+      )}
+
       <header className="bg-white border-b border-stone-200 px-5 py-4 sticky top-0 z-20">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -675,14 +685,15 @@ export default function HostDashboardPage() {
                   ))}
                 </select>
 
-                
-                            <button
-  type="button"
-  onClick={openEditEventModal}
-  className="text-[11px] font-semibold text-[#2E5A44] hover:bg-[#2E5A44]/10 border border-[#2E5A44]/30 px-2.5 py-1 rounded-lg shrink-0"
->
-  {isAr ? 'تعديل' : 'Edit'}
-</button>
+                {!isEventPassed && (
+                  <button
+                    type="button"
+                    onClick={() => setShowEditEventModal(true)}
+                    className="text-[11px] font-semibold text-[#2E5A44] hover:bg-[#2E5A44]/10 border border-[#2E5A44]/30 px-2.5 py-1 rounded-lg shrink-0"
+                  >
+                    {isAr ? "تعديل" : "Edit"}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busyAction === "delete-event"}
@@ -715,12 +726,17 @@ export default function HostDashboardPage() {
               <Globe className="w-3.5 h-3.5 text-[#B48A5A]" />
               <span>{isAr ? "EN" : "عربي"}</span>
             </button>
-            <button
-              onClick={() => setShowNewEventModal(true)}
-              className="inline-flex items-center gap-1.5 bg-[#2E5A44] text-white text-xs font-semibold px-3.5 py-2 rounded-xl"
+                      <button
+              onClick={handleRequestNewEvent}
+              className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl ${
+                canCreateNewEvent
+                  ? 'bg-[#2E5A44] text-white'
+                  : 'bg-stone-200 text-stone-500 cursor-not-allowed'
+              }`}
             >
-              <Plus className="w-4 h-4" /> {isAr ? "مناسبة جديدة" : "New Event"}
+              <Plus className="w-4 h-4" /> {isAr ? 'مناسبة جديدة' : 'New Event'}
             </button>
+
             <button
               onClick={() => {
                 supabase.auth.signOut();
@@ -743,71 +759,146 @@ export default function HostDashboardPage() {
           </div>
         </div>
       </header>
-      {/* Paid Package Quota Counter */}
-      {(() => {
-        const isAdmin =
-          user?.email?.toLowerCase() ===
-          process.env.NEXT_PUBLIC_ADMIN_EMAIL?.trim().toLowerCase();
-        const guestLimit = Number(user?.user_metadata?.guest_limit || 0);
-        if (guestLimit <= 0) return null;
 
-        const usedCount = guests.filter((g) => g.status !== "draft").length;
-        const remainingCount = Math.max(0, guestLimit - usedCount);
-        const pct = Math.min(100, Math.round((usedCount / guestLimit) * 100));
+            {!isAccountApproved && (
+        <div className="bg-amber-50 border-b border-amber-200 px-5 py-3">
+          <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+            <span className="font-semibold">
+              {isAr
+                ? 'حسابك غير مفعّل حالياً — تواصل معنا لتفعيل باقة الدعوات والبدء بإنشاء مناسبتك.'
+                : 'Account pending activation — contact us to activate your invite package.'}
+            </span>
+            <a
+              href="https://wa.me"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-[#2E5A44] text-white font-bold px-3 py-1.5 rounded-lg"
+            >
+              {isAr ? 'تواصل للتفعيل عبر واتساب' : 'Activate via WhatsApp'}
+            </a>
+          </div>
+        </div>
+      )}
+
+      {/* Per-Event Paid Package Quota Counter */}
+      {(() => {
+      if (!selectedEvent) return null;
+const eventGuestLimit = Number(selectedEvent.guest_limit || 0);
+
+        const usedCount = guests
+          .filter((g) => g.status !== 'replaced')
+          .reduce(
+            (sum, g) => sum + 1 + Number(g.max_companions || g.extra_guests || 0),
+            0
+          );
+        const remainingCount = Math.max(0, eventGuestLimit - usedCount);
+        const pct =
+          eventGuestLimit > 0
+            ? Math.min(100, Math.round((usedCount / eventGuestLimit) * 100))
+            : 0;
 
         return (
           <div className="bg-white border-b border-stone-200/80 px-5 py-2.5">
             <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-stone-600">
-                  {isAr ? "رصيد الدعوات المتبقي:" : "Remaining Invites:"}
+                  {isAr ? 'رصيد دعوات هذه المناسبة:' : 'Event Invite Quota:'}
                 </span>
-                <span
-                  className={`font-bold px-2.5 py-0.5 rounded-full ${
-                    remainingCount === 0
-                      ? "bg-red-50 text-red-700"
-                      : remainingCount <= 10
-                        ? "bg-amber-50 text-amber-800"
-                        : "bg-[#2E5A44]/10 text-[#2E5A44]"
-                  }`}
-                >
-                  {isAr
-                    ? `${remainingCount} من ${guestLimit} دعوة`
-                    : `${remainingCount} / ${guestLimit} left`}
-                </span>
+                {eventGuestLimit <= 0 ? (
+                  <span className="font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800">
+                    {isAr
+                      ? 'بانتظار تحديد عدد الضيوف من الإدارة'
+                      : 'Pending admin guest quota'}
+                  </span>
+                ) : (
+                  <span
+                    className={`font-bold px-2.5 py-0.5 rounded-full ${
+                      remainingCount === 0
+                        ? 'bg-red-50 text-red-700'
+                        : remainingCount <= 10
+                        ? 'bg-amber-50 text-amber-800'
+                        : 'bg-[#2E5A44]/10 text-[#2E5A44]'
+                    }`}
+                  >
+                    {isAr
+                      ? `${remainingCount} من ${eventGuestLimit} دعوة`
+                      : `${remainingCount} / ${eventGuestLimit} left`}
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-3 flex-1 max-w-xs">
-                <div className="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full transition-all ${
-                      remainingCount === 0 ? "bg-red-500" : "bg-[#2E5A44]"
-                    }`}
-                    style={{ width: `${pct}%` }}
-                  />
+              {eventGuestLimit > 0 && (
+                <div className="flex items-center gap-3 flex-1 max-w-xs">
+                  <div className="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        remainingCount === 0 ? 'bg-red-500' : 'bg-[#2E5A44]'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className="text-[11px] text-stone-400 shrink-0">{pct}%</span>
                 </div>
-                <span className="text-[11px] text-stone-400 shrink-0">
-                  {pct}%
-                </span>
-              </div>
+              )}
             </div>
           </div>
         );
       })()}
 
+
       <div className="max-w-3xl mx-auto px-5 pt-6 space-y-6">
         {!selectedEvent ? (
           <div className="bg-white rounded-2xl p-10 text-center border border-stone-200 space-y-3">
-            <p className="font-semibold">No events created yet</p>
+            <p className="font-semibold">
+              {isAr ? "لا توجد مناسبات بعد" : "No events created yet"}
+            </p>
             <button
               onClick={() => setShowNewEventModal(true)}
               className="bg-[#2E5A44] text-white text-sm font-semibold px-5 py-2.5 rounded-xl"
             >
-              Create Your First Gathering
+              {isAr ? "أنشئ مناسبتك الأولى" : "Create Your First Gathering"}
             </button>
           </div>
         ) : (
           <>
+            {/* PDF Analytics Report & Past-Event Lock Banner */}
+            <div className="bg-white p-4 rounded-2xl border border-stone-200/80 flex flex-wrap items-center justify-between gap-3">
+              {isEventPassed ? (
+                <div className="flex items-center gap-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl">
+                  <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span className="font-semibold">
+                    {isAr
+                      ? "انتهت هذه المناسبة — القائمة للقراءة فقط ولا يمكن التعديل أو الإضافة."
+                      : "This event has passed — locked in read-only mode."}
+                  </span>
+                </div>
+              ) : (
+                <p className="text-xs text-stone-500">
+                  {isAr
+                    ? "صدّر تقرير PDF مفصّل بالحضور وأوقات الدخول والمعتذرين والملاحظات."
+                    : "Export a clean PDF report of attendance, check-in times, declines & guest notes."}
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  openEventAnalyticsReport({
+                    event: selectedEvent,
+                    guests,
+                    collections,
+                    isAr,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 bg-[#1C1917] text-white text-xs font-semibold px-4 py-2.5 rounded-xl hover:bg-stone-800 shrink-0"
+              >
+                <FileText className="w-4 h-4 text-[#B48A5A]" />
+                <span>
+                  {isAr ? "تقرير تحليل الحضور (PDF)" : "Download PDF Report"}
+                </span>
+              </button>
+            </div>
+
             {/* 3 Live Stats Cards */}
             <div className="grid grid-cols-3 gap-3">
               <div className="bg-white p-4 rounded-2xl border border-stone-200/80">
@@ -836,122 +927,116 @@ export default function HostDashboardPage() {
               </div>
             </div>
 
-            {/* Door Scanner PIN Bar */}
-            <div className="bg-white px-4 py-3 rounded-2xl border border-stone-200/80 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs">
-                <KeyRound className="w-4 h-4 text-[#B48A5A]" />
-                <span className="text-stone-500">
-                  {isAr ? "رمز البوابة:" : "Door Scanner PIN:"}
-                </span>
-                {editingPin ? (
-                  <form
-                    onSubmit={handleUpdatePin}
-                    className="inline-flex items-center gap-1.5"
-                  >
-                    <input
-                      type="text"
-                      maxLength={6}
-                      value={pinDraft}
-                      onChange={(e) => setPinDraft(e.target.value)}
-                      className="w-20 border border-stone-300 rounded-lg px-2 py-1 text-xs font-bold"
-                    />
-                    <button
-                      type="submit"
-                      disabled={busyAction === "pin"}
-                      className="bg-[#2E5A44] text-white px-2.5 py-1 rounded-lg text-xs font-semibold"
+            {/* Door Scanner PIN Bar (Hidden after event passes) */}
+            {!isEventPassed && (
+              <div className="bg-white px-4 py-3 rounded-2xl border border-stone-200/80 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs">
+                  <KeyRound className="w-4 h-4 text-[#B48A5A]" />
+                  <span className="text-stone-500">
+                    {isAr ? "رمز البوابة:" : "Door Scanner PIN:"}
+                  </span>
+                  {editingPin ? (
+                    <form
+                      onSubmit={handleUpdatePin}
+                      className="inline-flex items-center gap-1.5"
                     >
-                      {busyAction === "pin"
-                        ? isAr
-                          ? "حفظ..."
-                          : "Saving..."
-                        : isAr
-                          ? "حفظ"
-                          : "Save"}
-                    </button>
-                  </form>
-                ) : (
-                  <>
-                    <span className="font-mono font-bold text-sm text-[#1C1917] bg-[#FAF8F5] px-2.5 py-0.5 rounded-md border border-stone-200">
-                      {selectedEvent.gatekeeper_pin || "1234"}
-                    </span>
-                    <button
-                      onClick={() => {
-                        setPinDraft(selectedEvent.gatekeeper_pin || "1234");
-                        setEditingPin(true);
-                      }}
-                      className="text-[#2E5A44] font-semibold underline ms-1"
-                    >
-                      {isAr ? "تغيير" : "Change"}
-                    </button>
-                  </>
-                )}
-              </div>
-              <a
-                href={`/door/${selectedEvent.id}`}
-                target="_blank"
-                className="inline-flex items-center gap-1.5 bg-[#FAF8F5] border border-stone-300 text-xs font-semibold px-3 py-1.5 rounded-xl"
-              >
-                <QrCode className="w-3.5 h-3.5 text-[#B48A5A]" />{" "}
-                {isAr ? "ماسح البوابة" : "Open Door Scanner"}
-              </a>
-            </div>
-
-            {/* Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-stone-200/80">
-              <form
-                onSubmit={handleAddCollection}
-                className="flex items-center gap-2 flex-1 min-w-[220px]"
-              >
-                <input
-                  type="text"
-                  placeholder={
-                    isAr
-                      ? "مجموعة جديدة (مثال: عائلة الفلان)"
-                      : "New family group (e.g. A Family)"
-                  }
-                  value={newCollectionName}
-                  onChange={(e) => setNewCollectionName(e.target.value)}
-                  className="flex-1 rounded-xl border border-stone-200 bg-[#FAF8F5] px-3 py-2 text-xs"
-                />
-                <button
-                  type="submit"
-                  className="bg-stone-800 text-white text-xs font-semibold px-3 py-2 rounded-xl"
-                >
-                  {isAr ? "إضافة مجموعة" : "Add Group"}
-                </button>
-              </form>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setShowImportModal(true)}
-                  className="inline-flex items-center gap-1.5 bg-[#2E5A44] text-white text-xs font-semibold px-3.5 py-2 rounded-xl"
-                >
-                  <UserPlus className="w-4 h-4" />{" "}
-                  {isAr ? "إضافة ضيوف" : "Import / Add Guests"}
-                </button>
-                {events.length > 1 && (
-                  <button
-                    onClick={() => setShowCopyModal(true)}
-                    className="inline-flex items-center gap-1.5 bg-[#FAF8F5] border border-stone-300 text-stone-800 text-xs font-semibold px-3.5 py-2 rounded-xl hover:border-[#2E5A44]"
-                  >
-                    <Copy className="w-3.5 h-3.5 text-[#2E5A44]" />
-                    {isAr ? "نسخ من مناسبة" : "Copy from Event"}
-                  </button>
-                )}
-
+                      <input
+                        type="text"
+                        maxLength={6}
+                        value={pinDraft}
+                        onChange={(e) => setPinDraft(e.target.value)}
+                        className="w-20 border border-stone-300 rounded-lg px-2 py-1 text-xs font-bold"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyAction === "pin"}
+                        className="bg-[#2E5A44] text-white px-2.5 py-1 rounded-lg text-xs font-semibold"
+                      >
+                        {busyAction === "pin"
+                          ? isAr
+                            ? "حفظ..."
+                            : "Saving..."
+                          : isAr
+                            ? "حفظ"
+                            : "Save"}
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <span className="font-mono font-bold text-sm text-[#1C1917] bg-[#FAF8F5] px-2.5 py-0.5 rounded-md border border-stone-200">
+                        {selectedEvent.gatekeeper_pin || "1234"}
+                      </span>
+                      <button
+                        onClick={() => {
+                          setPinDraft(selectedEvent.gatekeeper_pin || "1234");
+                          setEditingPin(true);
+                        }}
+                        className="text-[#2E5A44] font-semibold underline ms-1"
+                      >
+                        {isAr ? "تغيير" : "Change"}
+                      </button>
+                    </>
+                  )}
+                </div>
                 <a
                   href={`/door/${selectedEvent.id}`}
                   target="_blank"
-                  className="inline-flex items-center gap-1.5 bg-[#FAF8F5] border border-stone-300 text-xs font-semibold px-3.5 py-2 rounded-xl"
+                  className="inline-flex items-center gap-1.5 bg-[#FAF8F5] border border-stone-300 text-xs font-semibold px-3 py-1.5 rounded-xl"
                 >
-                  <QrCode className="w-4 h-4 text-[#B48A5A]" />{" "}
-                  {isAr ? "ماسح البوابة" : "Door Scanner"}
+                  <QrCode className="w-3.5 h-3.5 text-[#B48A5A]" />{" "}
+                  {isAr ? "ماسح البوابة" : "Open Door Scanner"}
                 </a>
               </div>
-            </div>
+            )}
+            {/* Action Bar (Hidden after event passes) */}
+            {!isEventPassed && (
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-stone-200/80">
+                <form
+                  onSubmit={handleAddCollection}
+                  className="flex items-center gap-2 flex-1 min-w-[220px]"
+                >
+                  <input
+                    type="text"
+                    placeholder={
+                      isAr
+                        ? "مجموعة جديدة (مثال: عائلة الفلان)"
+                        : "New family group (e.g. A Family)"
+                    }
+                    value={newCollectionName}
+                    onChange={(e) => setNewCollectionName(e.target.value)}
+                    className="flex-1 rounded-xl border border-stone-200 bg-[#FAF8F5] px-3 py-2 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="bg-stone-800 text-white text-xs font-semibold px-3 py-2 rounded-xl"
+                  >
+                    {isAr ? "إضافة مجموعة" : "Add Group"}
+                  </button>
+                </form>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShowImportModal(true)}
+                    className="inline-flex items-center gap-1.5 bg-[#2E5A44] text-white text-xs font-semibold px-3.5 py-2 rounded-xl"
+                  >
+                    <UserPlus className="w-4 h-4" />{" "}
+                    {isAr ? "إضافة ضيوف" : "Import / Add Guests"}
+                  </button>
+                  {events.length > 1 && (
+                    <button
+                      onClick={() => setShowCopyModal(true)}
+                      className="inline-flex items-center gap-1.5 bg-[#FAF8F5] border border-stone-300 text-stone-800 text-xs font-semibold px-3.5 py-2 rounded-xl hover:border-[#2E5A44]"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-[#2E5A44]" />
+                      {isAr ? "نسخ من مناسبة" : "Copy from Event"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Send Invitations Banner */}
-            {draftCount > 0 && (
+            {!isEventPassed && draftCount > 0 && (
               <div className="bg-[#2E5A44] text-white p-4 rounded-2xl flex items-center justify-between gap-3 shadow-sm">
                 <div>
                   <p className="font-bold text-sm">
@@ -977,13 +1062,13 @@ export default function HostDashboardPage() {
             )}
 
             {/* Remind All Pending Guests Banner */}
-            {guests.filter((g) => g.status === "pending").length > 0 && (
+            {!isEventPassed && pendingCount > 0 && (
               <div className="bg-amber-50 border border-amber-200/80 text-amber-950 p-4 rounded-2xl flex items-center justify-between gap-3">
                 <div>
                   <p className="font-bold text-sm">
                     {isAr
-                      ? `${guests.filter((g) => g.status === "pending").length} ضيوف بانتظار الرد`
-                      : `${guests.filter((g) => g.status === "pending").length} guests haven't responded yet`}
+                      ? `${pendingCount} ضيوف بانتظار الرد`
+                      : `${pendingCount} guests haven't responded yet`}
                   </p>
                   <p className="text-xs text-amber-800">
                     {isAr
@@ -997,8 +1082,8 @@ export default function HostDashboardPage() {
                   className="bg-amber-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl shrink-0 hover:bg-amber-700"
                 >
                   {isAr
-                    ? `تذكير الجميع (${guests.filter((g) => g.status === "pending").length})`
-                    : `Remind All (${guests.filter((g) => g.status === "pending").length})`}
+                    ? `تذكير الجميع (${pendingCount})`
+                    : `Remind All (${pendingCount})`}
                 </button>
               </div>
             )}
@@ -1045,7 +1130,6 @@ export default function HostDashboardPage() {
                 ))}
               </div>
             </div>
-
             <div className="space-y-4">
               {groupedSections.map((group) => {
                 const colIndex = collections.findIndex(
@@ -1054,13 +1138,16 @@ export default function HostDashboardPage() {
                 return (
                   <div
                     key={group.id}
-                    draggable={group.id !== "unassigned"}
-                    onDragStart={() => setDraggedColIndex(colIndex)}
+                    draggable={!isEventPassed && group.id !== "unassigned"}
+                    onDragStart={() =>
+                      !isEventPassed && setDraggedColIndex(colIndex)
+                    }
                     onDragOver={(e) => {
-                      if (group.id !== "unassigned") e.preventDefault();
+                      if (!isEventPassed && group.id !== "unassigned")
+                        e.preventDefault();
                     }}
                     onDrop={() => {
-                      if (group.id !== "unassigned")
+                      if (!isEventPassed && group.id !== "unassigned")
                         handleDropCollection(colIndex);
                     }}
                     onDragEnd={() => setDraggedColIndex(null)}
@@ -1072,13 +1159,13 @@ export default function HostDashboardPage() {
                   >
                     <div
                       className={`bg-[#FAF8F5] px-4 py-3 border-b border-stone-200/70 flex items-center justify-between ${
-                        group.id !== "unassigned"
+                        !isEventPassed && group.id !== "unassigned"
                           ? "cursor-grab active:cursor-grabbing"
                           : ""
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        {group.id !== "unassigned" && (
+                        {!isEventPassed && group.id !== "unassigned" && (
                           <GripVertical className="w-4 h-4 text-stone-400 shrink-0" />
                         )}
                         <Users className="w-4 h-4 text-[#B48A5A]" />
@@ -1095,7 +1182,7 @@ export default function HostDashboardPage() {
                         <span className="text-xs text-stone-500 font-medium">
                           {group.items.length} {isAr ? "دعوات" : "invites"}
                         </span>
-                        {group.id !== "unassigned" && (
+                        {!isEventPassed && group.id !== "unassigned" && (
                           <div className="flex items-center gap-1">
                             <button
                               disabled={colIndex <= 0}
@@ -1117,8 +1204,6 @@ export default function HostDashboardPage() {
                             >
                               <ArrowDown className="w-3.5 h-3.5" />
                             </button>
-
-
                             <button
                               onClick={() =>
                                 handleDeleteCollection(group.id, group.name)
@@ -1161,33 +1246,58 @@ export default function HostDashboardPage() {
                                     {g.arrived_count}/{1 + g.extra_guests})
                                   </span>
                                 )}
+                                {g.status === "declined" && (
+                                  <span className="text-[11px] font-bold bg-red-50 text-red-700 px-2 py-0.5 rounded-full">
+                                    {isAr ? "معتذر" : "Declined"}
+                                  </span>
+                                )}
                               </div>
                               <p className="text-xs text-stone-500" dir="ltr">
                                 {g.phone_number}
                               </p>
-                              <div className="flex items-center gap-2 pt-0.5">
-                                <span className="text-[11px] text-stone-400">
-                                  {isAr ? "المجموعة:" : "Group:"}
-                                </span>
-                                <select
-                                  value={g.collection_id || ""}
-                                  onChange={(e) =>
-                                    handleMoveGuestGroup(g.id, e.target.value)
-                                  }
-                                  className="text-[11px] bg-[#FAF8F5] border border-stone-200 rounded-lg px-2 py-0.5 text-stone-700 font-medium"
-                                >
-                                  <option value="">
-                                    {isAr
-                                      ? "عام / غير مصنف"
-                                      : "General / Unassigned"}
-                                  </option>
-                                  {collections.map((c) => (
-                                    <option key={c.id} value={c.id}>
-                                      {c.name}
+
+                              {!isEventPassed && (
+                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                  <span className="text-[11px] text-stone-400">
+                                    {isAr ? "المجموعة:" : "Group:"}
+                                  </span>
+                                  <select
+                                    value={g.collection_id || ""}
+                                    onChange={(e) =>
+                                      handleMoveGuestGroup(g.id, e.target.value)
+                                    }
+                                    className="text-[11px] bg-[#FAF8F5] border border-stone-200 rounded-lg px-2 py-0.5 text-stone-700 font-medium"
+                                  >
+                                    <option value="">
+                                      {isAr
+                                        ? "عام / غير مصنف"
+                                        : "General / Unassigned"}
                                     </option>
-                                  ))}
-                                </select>
-                              </div>
+                                    {collections.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name}
+                                      </option>
+                                    ))}
+                                  </select>
+
+                                  <label className="inline-flex items-center gap-1 text-[11px] bg-[#FAF8F5] border border-stone-200 rounded-lg px-2 py-0.5 text-stone-600">
+                                    <span>{isAr ? "مرافقين:" : "Max +:"}</span>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={20}
+                                      value={g.max_companions ?? 0}
+                                      onChange={(e) =>
+                                        handleUpdateMaxCompanions(
+                                          g.id,
+                                          Number(e.target.value || 0),
+                                        )
+                                      }
+                                      className="w-9 bg-white border border-stone-200 rounded text-center font-bold text-stone-800"
+                                    />
+                                  </label>
+                                </div>
+                              )}
 
                               {g.guest_note && (
                                 <p className="text-xs italic text-stone-600 bg-[#FAF8F5] px-2.5 py-1 rounded-lg">
@@ -1195,66 +1305,71 @@ export default function HostDashboardPage() {
                                 </p>
                               )}
                             </div>
-
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {g.status === "draft" ? (
-                                <button
-                                  disabled={busyAction === "sending"}
-                                  onClick={() =>
-                                    handleSendOrRemindGuest(g, "invite")
-                                  }
-                                  className="inline-flex items-center gap-1 text-xs font-semibold bg-[#2E5A44] text-white px-2.5 py-1.5 rounded-lg hover:bg-[#244736] disabled:opacity-50"
-                                  title={
-                                    isAr ? "إرسال الدعوة" : "Send Invitation"
-                                  }
-                                >
-                                  <Send className="w-3 h-3" />
-                                  {isAr ? "إرسال" : "Send"}
-                                </button>
-                              ) : (
-                                <button
-                                  disabled={busyAction === "sending"}
-                                  onClick={() =>
-                                    handleSendOrRemindGuest(g, "invite")
-                                  }
-                                  className="inline-flex items-center gap-1 text-xs font-semibold bg-stone-100 text-stone-700 border border-stone-200 px-2.5 py-1.5 rounded-lg hover:bg-stone-200/70 disabled:opacity-50"
-                                  title={
-                                    isAr
-                                      ? "إعادة إرسال الدعوة"
-                                      : "Resend Invitation"
-                                  }
-                                >
-                                  <Send className="w-3 h-3" />
-                                  {isAr ? "إعادة إرسال" : "Resend"}
-                                </button>
-                              )}
+                              {!isEventPassed && (
+                                <>
+                                  {g.status === "draft" ? (
+                                    <button
+                                      disabled={busyAction === "sending"}
+                                      onClick={() =>
+                                        handleSendOrRemindGuest(g, "invite")
+                                      }
+                                      className="inline-flex items-center gap-1 text-xs font-semibold bg-[#2E5A44] text-white px-2.5 py-1.5 rounded-lg hover:bg-[#244736] disabled:opacity-50"
+                                      title={
+                                        isAr ? "إرسال الدعوة" : "Send Invitation"
+                                      }
+                                    >
+                                      <Send className="w-3 h-3" />
+                                      {isAr ? "إرسال" : "Send"}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      disabled={busyAction === "sending"}
+                                      onClick={() =>
+                                        handleSendOrRemindGuest(g, "invite")
+                                      }
+                                      className="inline-flex items-center gap-1 text-xs font-semibold bg-stone-100 text-stone-700 border border-stone-200 px-2.5 py-1.5 rounded-lg hover:bg-stone-200/70 disabled:opacity-50"
+                                      title={
+                                        isAr
+                                          ? "إعادة إرسال الدعوة"
+                                          : "Resend Invitation"
+                                      }
+                                    >
+                                      <Send className="w-3 h-3" />
+                                      {isAr ? "إعادة إرسال" : "Resend"}
+                                    </button>
+                                  )}
 
-                              {g.status === "pending" && (
-                                <button
-                                  disabled={busyAction === "sending"}
-                                  onClick={() =>
-                                    handleSendOrRemindGuest(g, "reminder")
-                                  }
-                                  className="inline-flex items-center gap-1 text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1.5 rounded-lg hover:bg-amber-100 disabled:opacity-50"
-                                  title={isAr ? "إرسال تذكير" : "Send Reminder"}
-                                >
-                                  <Bell className="w-3 h-3" />
-                                  {isAr ? "تذكير" : "Remind"}
-                                </button>
+                                  {g.status === "pending" && (
+                                    <button
+                                      disabled={busyAction === "sending"}
+                                      onClick={() =>
+                                        handleSendOrRemindGuest(g, "reminder")
+                                      }
+                                      className="inline-flex items-center gap-1 text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1.5 rounded-lg hover:bg-amber-100 disabled:opacity-50"
+                                      title={
+                                        isAr ? "إرسال تذكير" : "Send Reminder"
+                                      }
+                                    >
+                                      <Bell className="w-3 h-3" />
+                                      {isAr ? "تذكير" : "Remind"}
+                                    </button>
+                                  )}
+
+                                  {g.status === "declined" && (
+                                    <button
+                                      onClick={() => setReplacingGuest(g)}
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-lg"
+                                    >
+                                      <RefreshCw className="w-3 h-3" />{" "}
+                                      {isAr ? "استبدال" : "Replace"}
+                                    </button>
+                                  )}
+                                </>
                               )}
 
                               {g.status === "accepted" && (
                                 <CheckCircle2 className="w-4 h-4 text-[#2E5A44]" />
-                              )}
-
-                              {g.status === "declined" && (
-                                <button
-                                  onClick={() => setReplacingGuest(g)}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-lg"
-                                >
-                                  <RefreshCw className="w-3 h-3" />{" "}
-                                  {isAr ? "استبدال" : "Replace"}
-                                </button>
                               )}
 
                               <a
@@ -1266,22 +1381,26 @@ export default function HostDashboardPage() {
                                 <ExternalLink className="w-3 h-3" />
                               </a>
 
-                              <button
-                                onClick={() =>
-                                  handleDeleteGuest(g.id, g.full_name)
-                                }
-                                className="text-xs font-semibold text-red-600 hover:bg-red-50 px-2 py-1.5 rounded-lg"
-                                title={isAr ? "حذف الضيف" : "Remove guest"}
-                              >
-                                {isAr ? "حذف" : "Delete"}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleEditGuest(g)}
-                                className="text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 px-2.5 py-1.5 rounded-lg"
-                              >
-                                {isAr ? "تعديل" : "Edit"}
-                              </button>
+                              {!isEventPassed && (
+                                <>
+                                  <button
+                                    onClick={() =>
+                                      handleDeleteGuest(g.id, g.full_name)
+                                    }
+                                    className="text-xs font-semibold text-red-600 hover:bg-red-50 px-2 py-1.5 rounded-lg"
+                                    title={isAr ? "حذف الضيف" : "Remove guest"}
+                                  >
+                                    {isAr ? "حذف" : "Delete"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditGuest(g)}
+                                    className="text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 px-2.5 py-1.5 rounded-lg"
+                                  >
+                                    {isAr ? "تعديل" : "Edit"}
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </div>
                         ))
@@ -1295,129 +1414,54 @@ export default function HostDashboardPage() {
         )}
       </div>
 
-            {showEditEventModal && selectedEvent && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <form
-            onSubmit={handleUpdateEvent}
-            className="bg-white w-full max-w-md rounded-2xl p-6 space-y-4 shadow-xl"
-          >
-            <h2 className="text-lg font-bold">
-              {isAr ? 'تعديل تفاصيل المناسبة والرسالة' : 'Edit Event & Message'}
-            </h2>
+      {/* Create Event Modal */}
+      <EventFormModal
+        open={showNewEventModal}
+        mode="create"
+        userId={user.id}
+        isAr={isAr}
+        onClose={() => setShowNewEventModal(false)}
+        onSaved={(created) => {
+          setEvents((prev) => [created, ...prev]);
+          selectEvent(created);
+        }}
+        notify={notify}
+      />
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-stone-600">
-                {isAr ? 'عنوان المناسبة' : 'Event Title'}
-              </label>
-              <input
-                type="text"
-                required
-                value={editTitle}
-                onChange={(e) => setEditTitle(e.target.value)}
-                className="w-full rounded-xl border border-stone-200 bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
-              />
-            </div>
+      {/* Edit Event Modal */}
+      <EventFormModal
+        open={!isEventPassed && showEditEventModal && Boolean(selectedEvent)}
+        mode="edit"
+        userId={user.id}
+        initialEvent={selectedEvent}
+        isAr={isAr}
+        onClose={() => setShowEditEventModal(false)}
+        onSaved={(updated) => {
+          setSelectedEvent(updated);
+          setEvents((prev) =>
+            prev.map((ev) => (ev.id === updated.id ? updated : ev)),
+          );
+        }}
+        notify={notify}
+      />
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-stone-600">
-                {isAr ? 'اسم الموقع' : 'Location Name'}
-              </label>
-              <input
-                type="text"
-                required
-                value={editLocation}
-                onChange={(e) => setEditLocation(e.target.value)}
-                className="w-full rounded-xl border border-stone-200 bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-stone-600">
-                {isAr ? 'نص رسالة الدعوة' : 'Invitation Message'}
-              </label>
-              <textarea
-                rows={3}
-                value={editMessage}
-                onChange={(e) => setEditMessage(e.target.value)}
-                placeholder={isAr ? 'اكتب نص الدعوة الذي سيصل للضيوف...' : 'Write the message sent to guests...'}
-                className="w-full rounded-xl border border-stone-200 bg-[#FAF8F5] px-3.5 py-2.5 text-sm"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-stone-600">
-                {isAr ? 'تغيير صورة بطاقة الدعوة (اختياري)' : 'Change Invitation Photo (Optional)'}
-              </label>
-
-                          {(editImageFile || selectedEvent.invitation_image_url) && (
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-stone-600">
-                  {editImageFile
-                    ? isAr
-                      ? 'معاينة الصورة الجديدة:'
-                      : 'New Photo Preview:'
-                    : isAr
-                    ? 'صورة الدعوة الحالية:'
-                    : 'Current Invitation Photo:'}
-                </p>
-                <img
-                  src={
-                    editImageFile
-                      ? URL.createObjectURL(editImageFile)
-                      : selectedEvent.invitation_image_url
-                  }
-                  alt={selectedEvent.title}
-                  className="w-full max-h-44 object-contain rounded-xl border border-stone-200 bg-[#FAF8F5] p-1"
-                />
-              </div>
-            )}
-
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => setEditImageFile(e.target.files?.[0] || null)}
-                className="w-full text-xs text-stone-600"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowEditEventModal(false)}
-                className="px-4 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-100 rounded-xl"
-              >
-                {isAr ? 'إلغاء' : 'Cancel'}
-              </button>
-              <button
-                type="submit"
-                disabled={savingEvent}
-                className="px-4 py-2 text-xs font-semibold bg-[#2E5A44] text-white rounded-xl hover:bg-[#244736] disabled:opacity-50"
-              >
-                {savingEvent ? (isAr ? 'جاري الحفظ...' : 'Saving...') : isAr ? 'حفظ التعديلات' : 'Save Changes'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-
-      {showNewEventModal && (
-        <NewEventModal
-          user={user}
-          onClose={() => setShowNewEventModal(false)}
-          onCreated={() => loadEvents(user.id)}
-        />
-      )}
-      {showImportModal && selectedEvent && (
-        <ImportGuestsModal
+      {/* Fast Guest Entry Modal */}
+      {!isEventPassed && selectedEvent && (
+        <FastGuestModal
+          open={showImportModal}
+          onClose={() => setShowImportModal(false)}
           eventId={selectedEvent.id}
           collections={collections}
-          onClose={() => setShowImportModal(false)}
-          onSaved={(added) => enforceGuestQuota(added)}
+          existingPhones={existingPhoneSet}
+        guestLimit={Number(selectedEvent?.guest_limit || 0)}
+          currentGuestCount={activeGuests.length}
+          isAr={isAr}
+          onGuestsAdded={() => selectEvent(selectedEvent)}
+          notify={notify}
         />
       )}
 
-      {showCopyModal && selectedEvent && (
+      {!isEventPassed && showCopyModal && selectedEvent && (
         <CopyFromEventModal
           currentEventId={selectedEvent.id}
           events={events}
@@ -1437,7 +1481,7 @@ export default function HostDashboardPage() {
         />
       )}
 
-      {replacingGuest && selectedEvent && (
+      {!isEventPassed && replacingGuest && selectedEvent && (
         <ReplaceGuestModal
           guest={replacingGuest}
           eventId={selectedEvent.id}
