@@ -615,17 +615,18 @@ const guestLimit = Number(selectedEvent?.guest_limit || 0);
   const existingPhoneSet = new Set(
     activeGuests.map((g) => String(g.phone_number || "").replace(/\D/g, "")),
   );
-  const effectiveGuestLimit =
-    Number(user?.user_metadata?.guest_limit || 0) || 10000;
+ 
+ 
   const isAdminUser =
     user?.email?.toLowerCase() ===
     process.env.NEXT_PUBLIC_ADMIN_EMAIL?.trim().toLowerCase();
 
-  const approvedGuestLimit = Number(user?.user_metadata?.guest_limit || 0);
-  const approvedMaxEvents = Number(
-    user?.user_metadata?.max_events || (approvedGuestLimit > 0 ? 1 : 0)
-  );
-  const isAccountApproved = isAdminUser || approvedGuestLimit > 0;
+  const effectiveGuestLimit = isAdminUser
+    ? 999999
+    : Number(selectedEvent?.guest_limit || 0);
+ 
+  const approvedMaxEvents = Number(user?.user_metadata?.max_events || 0);
+  const isAccountApproved = isAdminUser || approvedMaxEvents > 0;
   const canCreateNewEvent =
     isAdminUser || (isAccountApproved && events.length < approvedMaxEvents);
 
@@ -1447,18 +1448,19 @@ const eventGuestLimit = Number(selectedEvent.guest_limit || 0);
 
       {/* Fast Guest Entry Modal */}
       {!isEventPassed && selectedEvent && (
-        <FastGuestModal
+          <FastGuestModal
           open={showImportModal}
           onClose={() => setShowImportModal(false)}
           eventId={selectedEvent.id}
           collections={collections}
           existingPhones={existingPhoneSet}
-        guestLimit={Number(selectedEvent?.guest_limit || 0)}
+          guestLimit={isAdminUser ? 999999 : Number(selectedEvent?.guest_limit || 0)}
           currentGuestCount={activeGuests.length}
           isAr={isAr}
           onGuestsAdded={() => selectEvent(selectedEvent)}
           notify={notify}
         />
+
       )}
 
       {!isEventPassed && showCopyModal && selectedEvent && (
